@@ -2,7 +2,7 @@
 
 pi-ops has no UI. A feature is reached through HTTP, observed through the operator API, and "proven" by a state transition plus the records it leaves behind.
 
-Everything below is written against the local compose stack (`pnpm start:local` equivalent, driven by `scripts/drive.sh`). The JDK17 + WeCom overlay and the remote deployment are separate targets and are not covered by these files.
+The default recipes use the local compose stack driven by `scripts/drive.sh`. Diagnosis and notification also describe the opt-in JDK17 + WeCom path. That path needs separate authorization. The remote deployment is not covered.
 
 ## Shared facts
 
@@ -30,7 +30,7 @@ The default stack reasons with the deterministic FAKE model and notifies the loc
 
 ## Coverage of the current driver
 
-`drive.sh drill health` exercises all five in one pass, in that order. It does not exercise: continued-failure aggregation beyond one window, the dynamic evidence enrichment that runs when the model asks for more, the real-model path, the JDK17/DataAsset overlays, remote deployment, or real WeCom delivery.
+`drive.sh drill health` exercises all five in one pass. The FAKE model requests dynamic `host.memory` evidence and the detail records its audit. This run does not prove repeated-event aggregation, retries after a failed investigation, source-snippet collection, the real-model path, the JDK17/DataAsset overlays, remote deployment, or real WeCom delivery. See [Evidence and brief](evidence-and-brief.md) for the Java stack and source-mount prerequisites; the default HTTP workload has neither.
 
 ## Adding a feature
 

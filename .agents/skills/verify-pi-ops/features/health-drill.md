@@ -21,7 +21,7 @@ An operator does not call the drill directly in production; this is the local st
 Steps 1 and 2 of the JSON output:
 
 - `drill.start` (`ok:true`) means the drill was reset healthy and the sink baseline was read.
-- `drill.incident` with an `incidentId` means a new OPEN `health.failure` Incident for `service=pi-ops-drill`, `nodeId=local-dev`, first seen after the run started.
+- `drill.incident` identifies a fresh `health.failure` Incident for `service=pi-ops-drill`, `nodeId=local-dev`. The selector prefers OPEN but can fall back to another state, so inspect the detail separately when proving the initial OPEN state.
 
 Manual check:
 
@@ -35,6 +35,6 @@ Passing end state: within a few seconds, `/health` on 18088 returns 503 and the 
 ## Gotchas
 
 - The drill starts healthy in a fresh container, so a run that never calls `/fail` proves nothing.
-- A run that leaves the drill at `/fail` poisons the next run: the next incident appears immediately, before its own `/fail`. Always reset with `POST /ok`, which both `drill` and `cleanup` do.
+- A failed drive can leave `/health` returning 503. A new `drill health` then fails its preflight before its reset. Capture evidence and use `cleanup`, then launch and doctor a fresh instance. Cleanup removes the faulty process; it does not call `/ok`. A successful drill restores health itself.
 - This detector path is the node agent's health probe, not the DataAsset `RecordingStream`/JFR path. Passing here says nothing about the DataAsset starter.
-- If `drill.incident` times out, check `logs/pi-ops-node-agent.log` for the probe and `logs/pi-ops.log` for ingest; a 401 there means the node token and `compose.env` disagree.
+- If `drill.incident` times out, check `logs/pi-ops-node-agent.log` for the probe and `logs/pi-ops.log` for ingest. An ingest 401 means the two processes' `PI_OPS_INGEST_TOKEN` values disagree; `PI_OPS_NODE_TOKEN` authenticates evidence queries in the other direction.

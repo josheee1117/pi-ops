@@ -543,6 +543,23 @@ PY
   [[ "$status" == "COMPLETED" ]] || die drill "investigation ended $status" \
     "read $RUN_DIR/incident-detail.json ; compose logs pi-runtime"
 
+  # Prove two deliveries, rather than the valid recovered-before-first-delivery path.
+  i=0
+  while (( i < 20 )); do
+    ops_get "$PI_OPS/v1/ops/incidents/$incident_id" >"$RUN_DIR/incident-detail.json" 2>/dev/null || true
+    if python3 - "$RUN_DIR/incident-detail.json" <<'PY'
+import json, sys
+jobs = json.load(open(sys.argv[1])).get("notifications") or []
+sys.exit(0 if any(j.get("type") == "INCIDENT_OPEN" and j.get("status") == "DELIVERED" for j in jobs) else 1)
+PY
+    then break; fi
+    i=$((i + 1))
+    sleep 2
+  done
+  (( i < 20 )) || die drill "open notification was not delivered before recovery" \
+    "read $RUN_DIR/incident-detail.json ; compose logs pi-ops notification-sink"
+  emit drill.openNotification ok=true status=DELIVERED
+
   curl -fsS --max-time 5 -X POST "$DRILL/ok" >/dev/null || die drill "drill /ok failed" "check compose logs pi-ops-drill"
   local state="" recovered_at=""
   i=0
@@ -603,17 +620,21 @@ PY
   local brief notice_out
   brief=$(ops_get "$PI_OPS/v1/ops/incidents/$incident_id/brief") || die drill "brief endpoint failed" "compose logs pi-ops"
   notice_out=$(BRIEF="$brief" python3 - <<'PY'
-import json, os
+import json, os, sys
 brief = json.loads(os.environ["BRIEF"])
 summary = brief.get("summary") or {}
-print(json.dumps({"step": "drill.notice", "ok": bool(summary.get("whatHappened")),
+ok = bool(summary.get("whatHappened"))
+print(json.dumps({"step": "drill.notice", "ok": ok,
   "source": "incident brief summary: the same plain-language summary the webhook body is built from",
   "scene": summary.get("scene"), "whatHappened": summary.get("whatHappened"),
   "severity": (summary.get("severity") or {}).get("level"),
   "recovery": summary.get("recovery")}, ensure_ascii=False))
+sys.exit(0 if ok else 1)
 PY
 )
+  local notice_rc=$?
   emit_raw "$notice_out"
+  (( notice_rc == 0 )) || die drill "brief has no what-happened summary" "read $RUN_DIR/incident-detail.json ; compose logs pi-ops"
 
   local sink sink_out
   sink=$(curl -fsS --max-time 5 "$SINK/notifications")
@@ -624,7 +645,7 @@ detail = json.load(open(os.environ["DETAIL"]))
 items = json.loads(os.environ["SINK_JSON"]).get("items") or []
 wanted = {j.get("notificationId") for j in detail.get("notifications") or []}
 matched = [i for i in items if i.get("notificationId") in wanted]
-ok = len(matched) == len(wanted) and all(i.get("idempotencyKey") == i.get("notificationId") for i in matched)
+ok = all(sum(i.get("notificationId") == identity for i in matched) == 1 for identity in wanted) and all(i.get("idempotencyKey") == i.get("notificationId") for i in matched)
 print(json.dumps({"step": "drill.sink", "ok": ok, "expected": len(wanted), "matched": len(matched),
   "types": sorted({str(i.get("type")) for i in matched}),
   "idempotencyKeysMatch": all(i.get("idempotencyKey") == i.get("notificationId") for i in matched)}, ensure_ascii=False))
@@ -1116,12 +1137,12 @@ Run: \`$(basename "$dir")\`
 | \`doctor.json\` | one JSON line per doctor check at capture time |
 | \`incident-detail.json\` | operator view: incident state, evidence list, sessions and reports, notification jobs |
 | \`incident-brief.md\` | the on-call brief, same plain-language summary the WeCom message is built from |
-| \`evidence-safe.json\` | evidence as the model saw it (redacted, length-limited) |
-| \`evidence-raw.json\` | unredacted evidence for this incident |
+| \`evidence-safe.json\` | operator safe view (redacted, length-limited); source snippets contain metadata only |
+| \`evidence-raw.json\` | operator raw view; source snippet text is still excluded |
 | \`notifications-sink.json\` | what the local webhook sink received (id, type, idempotency key only) |
 | \`compose-ps.json\` | container state at capture time |
 | \`logs/<service>.log\` | timestamped compose logs for the five services |
-| \`data/<app>\` | copy of the SQLite volume (may be mid-write; the API JSON is authoritative) |
+| \`data/<app>\` | private SQLite copy, possibly containing source text and context snapshots; may be mid-write |
 | \`git.txt\` | branch, HEAD, HEAD time, number of modified files |
 EOF
 }

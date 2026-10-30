@@ -9,7 +9,7 @@ pi-ops has no web UI. The surface is HTTP: a central agent, one node agent per h
 
 One health fault on the drill container walks the whole chain: node agent probe → `health.failure` Incident → one investigation session in pi-runtime → report back to the center → `INCIDENT_OPEN` and `INCIDENT_RECOVERED` delivered to the local sink.
 
-The default stack uses a deterministic FAKE model and a local sink. The opt-in `drill real` scenario is the only path that uses a real provider and the pinned WeCom test robot, for two cases (`W2`, `B3`). Neither path proves a broader case matrix, a remote deployment, or the JDK17/DataAsset overlays, and `DELIVERED` never proves a human saw the message. See Gotchas before claiming otherwise.
+The default stack uses a deterministic FAKE model and a local sink. The opt-in `drill real` scenario is the only path that uses a real provider and the pinned WeCom test robot, for two cases (`W2`, `B3`). Neither path proves a broader case matrix, a remote deployment, or the DataAsset starter, and `DELIVERED` never proves a human saw the message. See Gotchas before claiming otherwise.
 
 Every command prints one JSON object per line on stdout and exits non-zero on failure.
 
@@ -21,7 +21,7 @@ Run from the repo root:
 .agents/skills/verify-pi-ops/scripts/drive.sh launch
 ```
 
-- Builds the images, starts five services, and waits for readiness: `/health` on pi-ops, pi-runtime, node agent, drill and sink, plus `/ready` on pi-runtime and an authorized operator API call. A cold `--build` takes about 3 to 4 minutes; a warm launch about 20 seconds.
+- Builds the images, starts five services, and waits for `/health` on the center, node agent, drill and sink, `/ready` on pi-runtime, and an authorized operator API call. It then reads runtime `/health` for model mode. Build time depends on Docker cache and registry access.
 - Data isolation: it moves `deploy/local/data/{pi-ops,pi-runtime}` into the run directory and starts from empty SQLite files, so incidents from earlier sessions cannot be mistaken for this run. `cleanup` moves the old files back.
 - Ports: 18080 pi-ops, 18081 node agent, 18090 pi-runtime, 18088 drill, 18099 sink. Compose project `pi-ops-local`, container names fixed.
 - Prerequisites: Docker (OrbStack is what the repo was last run on). The build happens inside Docker; the host only needs `docker`, `curl` and `python3`.
@@ -41,10 +41,20 @@ Most likely failures and what they mean:
 
 | Check | Meaning | Fix |
 | --- | --- | --- |
-| `doctor.build` false | image older than the last commit that changed `apps/`, `packages/`, or the Docker build inputs: you would test old code | `drive.sh launch` (rebuilds) |
+| `doctor.build` false | image creation time predates the latest build-input commit; cached images can also trigger this check | rebuild without cache using the commands below, then rerun doctor |
 | `doctor.containers` absent | stack down or partially up | `drive.sh launch` |
 | `doctor.notificationTarget` false | webhook no longer the local sink | stop, do not drill, fix `deploy/local/compose.env` |
 | `doctor.reasoner` FAKE | deterministic model, chain only | expected for the default stack |
+
+If a successful cached launch still fails `doctor.build`, rebuild and recreate this run's containers without moving its data:
+
+```bash
+docker compose -f deploy/local/docker-compose.yml --env-file deploy/local/compose.env build --no-cache
+docker compose -f deploy/local/docker-compose.yml --env-file deploy/local/compose.env up -d --no-build
+.agents/skills/verify-pi-ops/scripts/drive.sh doctor
+```
+
+`doctor.build` checks the central image's timestamp, not source hashes or all running image identities. A passing timestamp alone is not proof of a matching build. Keep the build log and use a fresh launch for changed application code.
 
 ## Drive
 
@@ -59,12 +69,13 @@ The `health` run takes about 10 to 30 seconds with the FAKE model and prints the
 | Step | What it did | What proves it worked |
 | --- | --- | --- |
 | `drill.start` | reset the drill to healthy, recorded sink baseline | `ok:true` |
-| `drill.incident` | `POST /fail`, then polled the operator API | an OPEN `health.failure` Incident for `pi-ops-drill`/`local-dev`, first seen after the run started |
+| `drill.incident` | `POST /fail`, then polled the operator API | a fresh `health.failure` Incident for `pi-ops-drill`/`local-dev`; initial OPEN state and uniqueness need a separate detail check |
 | `drill.investigation` | waited for the session the center submitted to pi-runtime | one `COMPLETED` session with a report: hypothesis, confidence, recommendation, diagnosis, supporting evidence ids, evidence audits |
+| `drill.openNotification` | waited before restoring health | `INCIDENT_OPEN` is `DELIVERED`, so this drill can require a separate recovery message |
 | `drill.recovery` | `POST /ok`, waited for the state machine | incident state `RECOVERED` |
 | `drill.notifications` | read the notification jobs | `INCIDENT_OPEN` and `INCIDENT_RECOVERED` both `DELIVERED`. `INVESTIGATION_COMPLETED` is conditional (ADR-0030), absence is reported, not failed |
+| `drill.notice` | read the on-call brief | `whatHappened` is non-empty; prints scene, severity, and recovery suggestions |
 | `drill.sink` | read the sink | one received item per job, `idempotencyKey` equals `notificationId` |
-| `drill.notice` | read the on-call brief | the message summary (scene, what happened, severity, recovery steps) exists |
 | `drill` | summary | `incidentId`, `sessionId`, `state`, duration |
 
 Manual equivalents, if you need a single step:
@@ -139,6 +150,7 @@ Proof standards for this repo:
 - Check side effects next to the visible state: the sink received the job, the job's idempotency key matches, the session count is exactly one.
 - The drill workload and the local sink are the only stand-ins. Do not mock the agent, the node agent or the runtime: those are the code under test.
 - Say which model ran. `run-meta.json` `modelMode: FAKE` means the chain works, not that diagnoses are good.
+- The operator's safe and raw evidence files both omit `source.snippet.data.text`. They cannot reconstruct the model input. SQLite copies in `data/` can contain source text and frozen contexts; keep the whole run directory private. See [Evidence and brief](features/evidence-and-brief.md) for source prerequisites and output limits.
 - `DELIVERED` means the sink accepted the HTTP call. It does not mean a human saw a message, and the delivered body is not stored (see Gotchas).
 
 ## Cleanup
@@ -153,7 +165,7 @@ Never kill by process name and never use `docker system prune` here: other proje
 
 ## Helpers
 
-`scripts/drive.sh` is the only helper. Subcommands: `launch`, `doctor`, `drill health`, `drill real`, `evidence`, `cleanup`, `runs`, `help`. Every mutating subcommand accepts `--dry-run` where it makes sense.
+`scripts/drive.sh` drives the stack. Subcommands: `launch`, `doctor`, `drill health`, `drill real`, `evidence`, `cleanup`, `runs`, `help`. Every mutating subcommand accepts `--dry-run` where it makes sense. `python3 .agents/skills/verify-pi-ops/scripts/drive.test.py` checks the embedded summary and sink assertions without starting services.
 
 Overridable environment, for driving a stack started with other ports or tokens: `PI_OPS`, `NODE_URL`, `RUNTIME_URL`, `DRILL`, `SINK`, `OPERATOR`, `NODE_TOKEN`, `RUNTIME_TOKEN`, `EXPECT_NODE_ID`, `PI_OPS_VERIFY_EVIDENCE_ROOT`. Defaults mirror `deploy/local/compose.env`.
 
@@ -164,13 +176,16 @@ Overridable environment, for driving a stack started with other ports or tokens:
 - **B3 stops at policy, before the model, and that is the expected outcome.** On 2026-10-22 at HEAD `083ff53`, the process exited 17 and inspect/logs succeeded, but `notificationDecision` was `record` with reason `container-exit-without-oom`. `apps/agent/src/investigation-reconciler.ts` starts a session only for `analyze`/`alert` (or a missing `health-binding`) on non-recovered incidents, while notification policy sends nothing for `record`. `fault-drills.py` used to wait 330s for a session that policy would never create and then failed the case; it now settles on evidence jobs and judges `diagnosis: NOT_EXPECTED` with `notification: PASS` while zero messages went out. A message in a record-only case is still a failure. Do not change business policy to make a case pass.
 - **One W2 action can produce two Incidents.** The same 2026-10-22 run produced one `jvm.oom` for `order-service-本地演练-<runId>` and another for `order-local-drill-<runId>`. Both cited the same container and OOME, completed diagnosis, and sent an `INCIDENT_OPEN`. Compare service names and evidence before treating them as two independent faults. The driver's `ok` does not check duplicate Incidents.
 - **The real drill builds images from the working tree.** `fault-drills.py --build` always runs, so uncommitted files are baked into the image. `dirtyFiles` in the first line and `real/git-dirty.txt` say what was included; another session's work in `apps/agent` can change the brief text you see.
-- **Uncommitted TypeScript errors block docker image builds.** When uncommitted code in `apps/` fails `pnpm build`, cold `drive.sh launch` (which runs `--build`) fails during the Docker image build. `drive.sh launch --no-build` allows exercising the runtime chain against the last built local images, but `drive.sh doctor` reports `doctor.build: false` until the workspace compiles and images can be rebuilt.
+- **A failed build does not authorize testing old images.** Uncommitted TypeScript errors can block `launch`. `launch --no-build` only reuses images and does not prove the changed code. Doctor compares timestamps with committed inputs and cannot detect dirty application files. Fix the build before claiming coverage of those files.
 - **No receipt, no proof.** A real-drill case fails unless both `notification-target-*` receipts exist with `match: true`. Groups from before those receipts existed (for example 2026-10-03) fail closed, even when the jobs say `DELIVERED`.
 - **The local sink is a different path.** `drill real` never posts to `notification-sink`, so sink history (hundreds of items in a long-lived checkout) says nothing about real delivery. Read `notifications` and `notificationJobRows` for the real case.
 - **The sink stores metadata only.** `deploy/local/sink/server.mjs` keeps `notificationId`, `type`, `receivedAt` and the idempotency key, and drops the body. Content proof comes from `GET /v1/ops/incidents/:id/brief?format=markdown`, which uses the same `plainSummary` the WeCom body is built from. Do not claim you inspected the delivered bytes.
 - **ADR-0030 changes what a notification run should expect.** Completing an investigation is not itself a notification; a diagnosis update is sent only for a structured repair action or a new impact fact. `deploy/local/smoke.sh` asserts `INCIDENT_OPEN` and `INCIDENT_RECOVERED` and forbids `INVESTIGATION_COMPLETED` on the FAKE report, which carries no repair action. If smoke sees a diagnosis update there, the notify-on-completion behaviour is back: that is a finding about the chain, not about the smoke. Do not weaken the assertion or edit business code to make smoke pass.
 - **No real WeCom traffic on the default stack.** `compose.env` points the webhook at `notification-sink`. `drive.sh doctor` fails if that changes. Only `drill real` uses the JDK17 overlay (`deploy/local/.env.jdk17`, `fault-drills.py`) and its pinned robot; never point `compose.env` at a real group to get notification evidence.
-- **One stack at a time.** Ports and two container names are fixed. Another session editing this repo may want the same stack; ask it before `launch`.
+- **One stack at a time.** Ports and container names are fixed. Another session editing this repo may want the same stack; ask it before `launch`.
+- **Do not run `deploy/local/smoke.sh` inside a driver run.** Its default launch deletes the active SQLite directories and recreates the stack. It is a separate destructive local verification entry point, not another drive of this instance. Archive evidence and clean up the driver run first.
+- **Reset failed drives before retrying.** If `/health` on the workload still returns 503, `drill health` stops at its preflight before reaching `/ok`. Capture evidence, run `cleanup`, then launch and doctor a fresh instance. Cleanup stops the faulty process; it does not call `/ok`.
+- **The real B3 checker is not an independent policy oracle.** Its summary derives expectations from the actual notification decision. Manually require `record / container-exit-without-oom`, zero sessions, and zero jobs; a green summary alone cannot detect a wrong `alert` decision.
 - **`pnpm start:local` is the foreground equivalent** of `launch` and does not isolate data. It is fine for a human, not for a verification run.
 - **Secrets.** `deploy/local/.env*` and `apps/pi-runtime/src/benchmark/results/**/auth.json` are gitignored credentials. Never read `auth.json`, never paste `.env` values into evidence or a commit.
 - **SQLite copies are best effort.** `data/` is copied while containers run, so it can be mid-write. The API JSON is authoritative for what the run saw.

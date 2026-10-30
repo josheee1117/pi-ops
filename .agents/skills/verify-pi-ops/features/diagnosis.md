@@ -4,10 +4,11 @@ The central agent submits an investigation for an Incident to pi-runtime over `P
 
 ## Sub-features
 
-- One session per Incident generation; `GET /v1/ops/incidents/:id` shows `sessions[].status` moving `SUBMITTED`/`RUNNING` to `COMPLETED` or `FAILED`.
+- `GET /v1/ops/incidents/:id` shows `sessions[].status` moving to `COMPLETED` or `FAILED`. The reconciler reuses an active attempt, but failed attempts and new evidence generations can produce more sessions. The health driver checks the narrower successful-first-attempt case.
 - The report carries `hypothesis`, `confidence`, `recommendation`, `supportingEvidenceIds`, `contradictingEvidenceIds`, and, when the runtime sends one, a structured `diagnosis`: summary (`scene`, `whatHappened`, `severity`, `recovery`), observations, candidate causes, uncertainties, actions with preconditions/risk/`requiresApproval`. The coordinator normalizes flat summary fields on diagnosis into `diagnosis.summary` before validation. Reports written before 2026-10-20 have no `diagnosis`; read `hypothesis` and the evidence ids there.
 - Evidence audits show what pi-runtime asked for while investigating (`evidenceAudits[]`: request id, evidence type, status, specialist roles).
-- Deterministic evidence for this Incident is collected by the center: `http.probe`, `docker.inspect`, `docker.logs`, and host evidence when the runtime asks. The observed run also got a dynamic `host.memory` item.
+- Deterministic evidence for this health Incident is `http.probe`, `docker.inspect`, and `docker.logs`. The FAKE model also requests dynamic `host.memory`; the detail records its collection audit.
+- Before submitting an investigation, the center can collect `source.snippet` from a Java application stack. It reads only the configured service root, not a model-selected path. See [Evidence and brief](evidence-and-brief.md) for prerequisites, version states, and the hidden source body.
 
 ## How to get to it (user POV)
 
@@ -21,7 +22,7 @@ curl -fsS -H 'Authorization: Bearer local-operator-token' 'http://127.0.0.1:1808
 ## Driving it with drive.sh
 
 - `drill.investigation` in the JSON output means the session finished. It prints `sessionId`, `reportId`, `status`, `hypothesis`, `confidence`, `recommendation` and the evidence kinds that were collected.
-- The same facts are on disk after `drive.sh evidence`: `incident-detail.json` has the full report and audits, `evidence-safe.json` has the evidence as the model saw it.
+- After `drive.sh evidence`, `incident-detail.json` has the report and audits. `evidence-safe.json` is the operator safe view, not an exact model-input snapshot; it omits source-snippet text.
 
 Passing end state: one session in `COMPLETED` with a report whose `supportingEvidenceIds` all appear in the Incident's evidence list, plus at least one evidence audit when the model asked for dynamic evidence. Evidence kinds must match what the workflow should collect for a health failure: `http.probe`, `docker.inspect`, `docker.logs`.
 
@@ -54,6 +55,7 @@ What it proves: a real provider, given the real evidence of this fault, produced
 
 - The default stack runs the FAKE model (`createFakeRuntimeModel`). Its report is deterministic text such as `memory pressure observed` with Chinese diagnosis boilerplate. It proves the contract, citations and plumbing, not diagnostic quality. For model quality use `drill real` (owner authorization, pinned WeCom robot) or the benchmark harness.
 - Evidence coverage differs per case. `jvm.oom` comes with a JFR signal and stats; `container.die` only gets inspect and logs, so a B3 report that claims to know why the process chose 17 is overreaching. Check `evidenceKinds` before accepting a cause.
-- A `FAILED` session is not a transport bug by itself: execution timeout (`PI_OPS_PI_RUNTIME_EXECUTION_TIMEOUT_MS`, 300s in compose), oversized context (`PI_OPS_PI_RUNTIME_MAX_CONTEXT_BYTES=16384`), or an invalid report all land there. The error text is in the session row and `logs/pi-runtime.log`.
+- A `FAILED` session can mean a timeout, oversized context, invalid report, or upstream model error. The compose execution timeout is 300s and context limit is 16384 bytes. SDK `stopReason=error` now throws `model upstream error: <reason>` rather than producing a legacy finding. One failed specialist can be isolated; all specialists failing or synthesis throwing fails the task.
+- The operator session detail has no error field. Read its `runtimeRequestId`, then query `GET http://127.0.0.1:18090/v1/tasks/<runtimeRequestId>` with `Authorization: Bearer local-runtime-token`, or read `logs/pi-runtime.log`. The task's `error` carries the reason. Provider 402/429/503 remains a stop-and-report result, not permission to retry or change models.
 - Dynamic evidence requests can be refused by trusted target resolution. A refusal is recorded in `evidenceAudits` and must not be reported as successful collection.
 - The report's `hypothesis` is model output. Do not cite it as a proven root cause; cite the evidence ids it points at.

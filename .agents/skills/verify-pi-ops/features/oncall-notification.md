@@ -5,7 +5,7 @@ The center decides whether and when to notify, builds a plain-language summary, 
 ## Sub-features
 
 - Incident OPEN: a bound health target that is unavailable is notifiable without waiting for the model (ADR-0030 rule 1).
-- Recovery: after the open message was delivered, the Incident sends one `INCIDENT_RECOVERED`. If recovery arrives before the first delivery, the first message becomes "曾发生、现已恢复" and no separate recovery is sent.
+- Recovery after an open message was delivered sends one `INCIDENT_RECOVERED`. If the first job is still PENDING, recovery changes it to "曾发生、现已恢复" and sends no separate recovery. A RUNNING first job cannot be recalled; after its delivery, the worker schedules the recovery message.
 - Diagnosis update: `INVESTIGATION_COMPLETED` is sent only when the completed report adds a structured repair action or a new impact fact. Completing an investigation alone sends nothing (ADR-0030 rule 3).
 - Decision record: `notificationDecision` on the Incident says which rule fired (`action`, `reason`, `facts`, `valueKeys`), so a missing message can be explained rather than guessed.
 - Delivery bookkeeping: the operator API's `notifications[]` exposes `id`, `type`, `status`, `notificationId` and `createdAt`; `attempts`, `last_error` and `delivered_at` live in the `notification_jobs` table (the real drill exports those columns as `notification-jobs.json`). A 429/5xx is retryable, a 4xx is terminal.
@@ -23,7 +23,7 @@ curl -fsS -H 'Authorization: Bearer local-operator-token' 'http://127.0.0.1:1808
 
 ## Driving it with drive.sh
 
-- `drill.notifications` requires `INCIDENT_OPEN` and `INCIDENT_RECOVERED` in status `DELIVERED`. It reports `INVESTIGATION_COMPLETED` separately as `diagnosisUpdate` with the ADR-0030 note, because absence is a policy outcome, not a failure.
+- `drill.openNotification` waits for the first job to become `DELIVERED` before restoring health. `drill.notifications` then requires `INCIDENT_OPEN` and `INCIDENT_RECOVERED` in status `DELIVERED`. It reports `INVESTIGATION_COMPLETED` separately as `diagnosisUpdate`; for the default FAKE report, manually require its absence.
 - `drill.sink` requires one sink item per job and `idempotencyKey == notificationId`.
 - `drill.notice` reads the on-call brief and prints the summary (`scene`, `whatHappened`, `severity`, `recovery`). That summary is the same `plainSummary` the WeCom markdown body is built from, so it is the content check available in this stack.
 - `incident-detail.json` and `notifications-sink.json` keep the raw records for later review.
@@ -44,8 +44,8 @@ Evidence per case, in the copied artifacts:
 | --- | --- |
 | `notification-target-rendered.json`, `notification-target-container.json` | `match: true` for the rendered and the created sender, plus `kind: wecom` and a fresh database mount |
 | `artifacts/settled-<incident>-detail.json` | `notifications[]` per job |
-| `notification-jobs.json` | `status`, `attempts`, `lastError`, `deliveredAt` per job |
-| `artifacts/pi-ops.log` | the send attempt and any error text; the notifier never logs the URL |
+| `notification-jobs.json` | raw job columns, including `status`, `attempts`, `last_error`, and `delivered_at`; the printed summary uses `lastError` and `deliveredAt` |
+| `artifacts/pi-ops.log` | process context, not a per-send receipt; delivery errors are stored in the job rows |
 
 `drive.sh` prints `notificationJobRows` so `attempts: 1` and `lastError: null` are visible next to `DELIVERED`. A case is not `ok` when either receipt is missing or not `match: true`.
 
@@ -61,4 +61,4 @@ What it proves: the center built the message, called the pinned robot, and WeCom
 - **Real delivery never touches the local sink.** `drill real` posts to the pinned robot, so `notifications-sink.json` and the sink's accumulated history say nothing about it. Read `notificationJobRows` and the receipts instead.
 - **One attempt per job.** The fault-drills overlay sets `PI_OPS_NOTIFICATION_JOB_MAX_ATTEMPTS=1`, so a retryable error is not retried. A `FAILED` job with a 429/5xx or `45009` is a stop-and-report result, not something to rerun blindly: rerunning sends more messages to the group.
 - A `FAILED` job with `lastError` about a 4xx will never retry; retryable errors do. `DELIVERED` is written only after HTTP success, and for WeCom also `errcode=0`; the original response body is not persisted, so receipts are indirect.
-- If `drill.notifications` reports a missing `INCIDENT_RECOVERED`, check `notificationDecision.reason`. `recovered-before-delivery` intentionally produces no second message.
+- In a manual early-recovery run, inspect the first job's `payload_json.notice` in the private SQLite database for `recovered-before-delivery`. This label is not `notificationDecision.reason`, and the operator job list omits it. The standard driver avoids this valid single-message path by waiting for first delivery before `/ok`.
