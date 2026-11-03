@@ -35,7 +35,7 @@ it('renders an honest bounded next step when evidence is insufficient without in
   } };
   const original = structuredClone(payload);
   const result = plainSummary(payload);
-  assert.match(formatWeComMarkdown(payload), /修复尚未确定/);
+  assert.match(formatWeComMarkdown(payload, 'https://ops.example'), /修复尚未确定/);
   assert.ok(result.recovery.includes('修复尚未确定：核对路由。'));
   assert.doesNotMatch(JSON.stringify(result), new RegExp(next));
   assert.equal(result.recovery[0], '经批准隔离持续失败的请求。');
@@ -70,7 +70,7 @@ it('keeps the second suggestion mitigation when merging repair uncertainty into 
   const original = structuredClone(payload);
   const result = plainSummary(payload);
   assert.equal(result.recovery[1], mitigation);
-  assert.ok(formatWeComMarkdown(payload).includes(`2. ${mitigation}`));
+  assert.ok(formatWeComMarkdown(payload, 'https://ops.example').includes(`2. ${mitigation}`));
   assert.equal(result.recovery[0], `修复尚未确定：${evidence}`);
   assert.equal(result.recovery[2], verification);
   assert.deepEqual(payload, original);
@@ -105,7 +105,7 @@ it('turns the fallback template repair line into the undetermined repair instead
   const result = plainSummary(payload);
   assert.deepEqual(result.recovery, [fallback.recovery[0], '修复尚未确定：核对健康检查响应、应用日志和依赖状态。', fallback.recovery[2]]);
   assert.doesNotMatch(result.recovery.join('\n'), /修复尚未确定：修复：/);
-  assert.match(formatWeComMarkdown(payload), /2\. 修复尚未确定：核对健康检查响应/);
+  assert.match(formatWeComMarkdown(payload, 'https://ops.example'), /2\. 修复尚未确定：核对健康检查响应/);
 });
 
 it('uses deterministic copy for old, incomplete and manual-confirmation reports', () => {

@@ -65,6 +65,22 @@ function assertRanges(data: unknown, original: string[], key = 'lines') {
 }
 
 describe('fault-focused evidence projection', () => {
+  it('keeps RocketMQ fields when an already-redacted credential is on the same line', () => {
+    const expectations: Array<[number, string[]]> = [
+      [55, ['topic=', 'requestTimeout=', 'sslEnabled=']],
+      [96, ['topic=', 'requestTimeout=', 'consumerGroup=']],
+    ];
+    for (const [index, fields] of expectations) {
+      const projected = toRuntimeSafeEvidence(
+        { ...evidence('rocketmq-logs', 'docker.logs', realLogs.eventTime), data: { lines: [realLogs.data.lines[index]!] } },
+        20,
+      ) as { data: { lines: string[] } };
+      const kept = projected.data.lines[0]!;
+      for (const field of fields) assert.ok(kept.includes(field), `line ${index + 1}: ${field}`);
+      assert.match(kept, /accessKey=\[redacted\]/);
+    }
+  });
+
   it('keeps the real 197-line DataAsset fault at line 133 in the investigation view', () => {
     assert.equal(realLogs.data.lines.length, 197);
     assert.match(realLogs.data.lines[132]!, /异常信息:Real DataAsset lab fault injection/);

@@ -29,6 +29,7 @@ const CONFIG_KEYS = [
   'PI_OPS_REASONING_MAX_EVIDENCE_ITEMS',
   'PI_OPS_REASONING_MAX_LOG_LINES',
   'PI_OPS_NOTIFICATION_WEBHOOK_URL',
+  'PI_OPS_NOTIFICATION_WEBHOOK_KIND',
   'PI_OPS_NOTIFICATION_WEBHOOK_TOKEN',
   'PI_OPS_NOTIFICATION_TIMEOUT_MS',
   'PI_OPS_NOTIFICATION_MAX_RESPONSE_BYTES',
@@ -76,9 +77,23 @@ describe('loadConfig node-agent registry', () => {
 
   it('loads a safe detail base URL and rejects credential-bearing URLs', () => {
     withConfigEnv({ PI_OPS_INCIDENT_DETAILS_BASE_URL: 'https://ops.example/' }, () => assert.equal(loadConfig().incidentDetailsBaseUrl, 'https://ops.example'));
-    for (const url of ['file:///tmp/ops', 'https://token@ops.example', 'https://ops.example?token=secret', 'https://ops.example/#secret']) {
+    withConfigEnv({ PI_OPS_INCIDENT_DETAILS_BASE_URL: 'https://piops.m8bj.cn' }, () => assert.equal(loadConfig().incidentDetailsBaseUrl, 'https://piops.m8bj.cn'));
+    for (const url of ['file:///tmp/ops', 'https://token@ops.example', 'https://ops.example?token=secret', 'https://ops.example/#secret', 'https://ops.example/?', 'https://ops.example/#']) {
       withConfigEnv({ PI_OPS_INCIDENT_DETAILS_BASE_URL: url }, () => assert.throws(() => loadConfig(), /PI_OPS_INCIDENT_DETAILS_BASE_URL/));
     }
+  });
+
+  it('requires a details base URL for WeCom and never for generic webhooks', () => {
+    withConfigEnv({ PI_OPS_NOTIFICATION_WEBHOOK_URL: 'https://qyapi.example/hook', PI_OPS_NOTIFICATION_WEBHOOK_KIND: 'wecom' }, () => {
+      assert.throws(() => loadConfig(), /PI_OPS_INCIDENT_DETAILS_BASE_URL/);
+    });
+    withConfigEnv({ PI_OPS_NOTIFICATION_WEBHOOK_URL: 'https://qyapi.example/hook', PI_OPS_NOTIFICATION_WEBHOOK_KIND: 'wecom', PI_OPS_INCIDENT_DETAILS_BASE_URL: 'https://ops.example/' }, () => {
+      assert.equal(loadConfig().incidentDetailsBaseUrl, 'https://ops.example');
+    });
+    withConfigEnv({ PI_OPS_NOTIFICATION_WEBHOOK_URL: 'https://hooks.example/notify', PI_OPS_NOTIFICATION_WEBHOOK_KIND: 'generic' }, () => {
+      assert.equal(loadConfig().incidentDetailsBaseUrl, undefined);
+    });
+    withConfigEnv({}, () => assert.equal(loadConfig().incidentDetailsBaseUrl, undefined));
   });
 
   it('fails fast on malformed node-agent JSON', () => {

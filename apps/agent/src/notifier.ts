@@ -89,14 +89,16 @@ export function createHttpWebhookNotifier(options: {
   };
 }
 
-export function formatWeComMarkdown(notification: NotificationPayload, detailsBaseUrl = ''): string {
+export function formatWeComMarkdown(notification: NotificationPayload, detailsBaseUrl: string): string {
   const summary = plainSummary(notification);
   const status = notification.notice === 'manual-confirmation' ? '需要人工确认'
     : notification.notice === 'recovered-before-delivery' ? '曾发生、现已恢复'
       : notification.type === 'INCIDENT_RECOVERED' ? '已恢复'
         : notification.type === 'INVESTIGATION_COMPLETED' ? '诊断更新' : '故障通知';
   const text = (value: string) => value.replace(/[\r\n]/g, ' ').replace(/[<>*`]/g, '');
-  const url = `${detailsBaseUrl.replace(/\/$/, '')}/v1/ops/incidents/${encodeURIComponent(notification.incident.id)}/brief?format=markdown`;
+  // The address sits inside single quotes in the curl command below, and
+  // encodeURIComponent leaves "'" as-is, so encode it to keep the quoting intact.
+  const url = `${detailsBaseUrl.replace(/\/$/, '')}/v1/ops/incidents/${encodeURIComponent(notification.incident.id)}/brief?format=markdown`.replace(/'/g, '%27');
   return [
     `### ${status}`,
     `场景：${text(summary.scene)}`,
@@ -104,14 +106,14 @@ export function formatWeComMarkdown(notification: NotificationPayload, detailsBa
     `严重程度：${summary.severity.level}，${text(summary.severity.reason)}`,
     '恢复建议：', ...summary.recovery.map((item, index) => `${index + 1}. ${text(item)}`),
     `编号：${text(notification.incident.id)}`,
-    `详情获取方式：GET ${url}`,
-    '鉴权：Authorization: Bearer <运维令牌>，令牌从安全渠道获取，不放进消息。',
+    '详情获取方式（本地终端运行，先设置 PI_OPS_OPERATOR_TOKEN，令牌从安全渠道获取）：',
+    `curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" '${url}'`,
   ].join('\n');
 }
 
 export function createWeComNotifier(options: {
   webhookUrl: string;
-  detailsBaseUrl?: string;
+  detailsBaseUrl: string;
   timeoutMs: number;
   maxResponseBytes: number;
   fetch?: typeof fetch;

@@ -79,8 +79,7 @@ it('turns a stored diagnosis into a message the handler can fetch, and rejects f
   assert.deepEqual(result.handler.calls.map((call) => call.ok), [false, true, false, true]);
   assert.match(result.handler.calls[0]!.note ?? '', /不一致/);
   assert.match(result.handler.calls[2]!.note ?? '', /允许列表/);
-  assert.ok(result.message?.content.includes('详情获取方式：GET http://127.0.0.1:'));
-  assert.ok(result.message?.content.includes('Authorization: Bearer'));
+  assert.ok(result.message?.content.includes("curl -fsS -H \"Authorization: Bearer $PI_OPS_OPERATOR_TOKEN\" 'http://127.0.0.1:"));
   assert.ok((result.detail?.bytes ?? 0) > 0);
   assert.equal(result.judge?.items.length, 8);
   assert.equal(result.sources[0]?.sha256, createHash('sha256').update(readFileSync(`${repoRoot}${sourcePath}`)).digest('hex'));

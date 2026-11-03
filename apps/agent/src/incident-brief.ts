@@ -1,5 +1,5 @@
 import type { EventStore } from './store.js';
-import { MODEL_SAFE_MAX_LOG_LINES, toRuntimeSafeEvidence, withoutSourceSnippetText } from './incident-context.js';
+import { MODEL_SAFE_MAX_LOG_LINES, redactSecrets, toRuntimeSafeEvidence, withoutSourceSnippetText } from './incident-context.js';
 import { incidentFactsFromRow, buildNotificationPayload } from './notification.js';
 import { plainSummary } from './on-call-brief.js';
 
@@ -18,12 +18,13 @@ export function incidentBrief(store: EventStore, incidentId: string) {
     ...(latest ? { analysis: { ...latest, investigationSessionId: latest.sessionId, reasoningResultId: latest.id } } : {}),
   });
   payload.summarySeverity = store.getSummarySeverity(incidentId);
-  return {
+  // The JSON and markdown views both come from this object, so redact here once.
+  return redactSecrets({
     incident: incidentFactsFromRow(incident), summary: plainSummary(payload),
     reports, sessions: sessions.map((session) => ({ id: session.id, status: session.status, createdAt: session.createdAt })),
     evidence: store.listEvidence(incidentId).map((item) => withoutSourceSnippetText(toRuntimeSafeEvidence(item, MODEL_SAFE_MAX_LOG_LINES))),
     notificationDecision: store.getNotificationDecision(incidentId),
-  };
+  });
 }
 
 export function renderIncidentBrief(brief: NonNullable<ReturnType<typeof incidentBrief>>): string {
@@ -43,7 +44,7 @@ export function renderIncidentBrief(brief: NonNullable<ReturnType<typeof inciden
     '', '## 证据摘要',
     '下列证据使用与模型相同的脱敏及限长视图，不代表原始日志全文。',
     JSON.stringify(brief.evidence, null, 2),
-    `完整证据读取：GET /v1/ops/incidents/${encodeURIComponent(brief.incident.id)}/evidence?view=raw。使用相同的运维 Bearer 令牌；原始证据可能含敏感信息，仅在授权环境读取。`,
+    `完整证据读取：GET /v1/ops/incidents/${encodeURIComponent(brief.incident.id)}/evidence?view=raw。仅内网可用，公网网关不放行这个接口；使用相同的运维 Bearer 令牌，原始证据可能含敏感信息，仅在授权环境读取。`,
     '', '## 当前状态与通知事实', JSON.stringify({ incident: brief.incident, sessions: brief.sessions, notificationDecision: brief.notificationDecision }, null, 2),
   ].join('\n');
 }

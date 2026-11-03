@@ -31,7 +31,7 @@ curl --fail --silent --show-error \
 
 ## 配置消息地址和等级
 
-在 agent 环境设置 `PI_OPS_INCIDENT_DETAILS_BASE_URL`，值必须是接收消息的 agent 能访问的 HTTP(S) 基址。默认使用 `http://localhost:<PI_OPS_AGENT_PORT>`，仅适合同机读取。跨机器使用前必须设置可达地址，不能把默认本机地址当成生产地址。
+在 agent 环境设置 `PI_OPS_INCIDENT_DETAILS_BASE_URL`，值必须是值班的人在自己终端里能访问的 HTTP(S) 基址，不是容器内地址。企微通知里最后一行 curl 直接用这个地址；`PI_OPS_NOTIFICATION_WEBHOOK_KIND=wecom` 且未设置时，agent 启动即报错。
 
 严重等级来自 `PI_OPS_NOTIFICATION_POLICY_PATH` 指向的 JSON 配置。可选的 `summarySeverity` 与已有 `services`、`healthRules` 并列。省略该项时使用默认规则。默认将内存耗尽、栈溢出、健康检查失败、容器退出列为严重，将已有 `criticalOperations` 命中的接口失败列为高，其余为一般。已确认的容器内存终止、Java 内存耗尽或栈溢出、绑定健康检查不可用事实同样归为严重。等级冲突时以配置规则为准，不用模型等级。
 

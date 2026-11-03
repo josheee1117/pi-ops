@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, sep, join } from 'node:path';
+import { redactSecretsInText, redactSourceAssignmentsToLineEnd } from './redaction.js';
 import type { SourceRoots } from './source-roots.js';
 import type { EvidenceRecord, IncidentRow } from './store.js';
 
@@ -47,7 +48,6 @@ const SKIP_DIRECTORIES = new Set(['.git', '.gradle', '.idea', 'build', 'dist', '
 const MAX_WALK_ENTRIES = 20_000;
 const MAX_WALK_DEPTH = 12;
 const MAX_FILE_BYTES = 1024 * 1024;
-const SECRET_ASSIGNMENT = /((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)s?["']?\s*[:=]\s*)[^\r\n]*/gi;
 
 export function buildSourceSnippet(input: SourceSnippetInput): SourceSnippet | undefined {
   const frames = applicationFrames(input.evidence);
@@ -93,7 +93,7 @@ export function buildSourceSnippet(input: SourceSnippetInput): SourceSnippet | u
   } catch {
     return missing(`读取 ${frame.file} 失败。`);
   }
-  const lines = redactAssignments(source).split('\n');
+  const lines = redactSourceAssignmentsToLineEnd(redactSecretsInText(source)).split('\n');
   const window = readWindow(lines, frame);
   return {
     ...baseFor(frame),
@@ -335,16 +335,6 @@ function driftNote(frame: StackFrame, lines: string[]): string {
     return `栈行号 ${frame.line} 超出 ${frame.file}（共 ${lines.length} 行），行号未经核对。`;
   }
   return `${frame.file} 第 ${frame.line} 行附近没有找到方法 ${frame.method}，行号未经核对。`;
-}
-
-function redactAssignments(text: string): string {
-  return text
-    .replace(/((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)s?["']?\s*[:=]\s*)"""([\s\S]*?)"""/gi,
-      (_match, prefix: string, body: string) => `${prefix}[redacted]${'\n'.repeat(body.split('\n').length - 1)}`)
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@"']*:)[^\s@"']*(@)/gi, '$1[redacted]$2')
-    .replace(/(\bBearer\s+)[^\s"',;)]+/gi, '$1[redacted]')
-    .replace(/(\bAuthorization["']?\s*[:,=]\s*["']?)(?:Basic\s+|Bearer\s+)?[^"'\r\n,)]+/gi, '$1[redacted]')
-    .replace(SECRET_ASSIGNMENT, '$1[redacted]');
 }
 
 function escapeRegExp(value: string): string {

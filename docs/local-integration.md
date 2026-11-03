@@ -114,6 +114,11 @@ Prepare three **gitignored** files before running:
   configuration, with a Docker-reachable `baseUrl`. For the local CPA gateway use
   `http://host.docker.internal:8317/v1`, not `127.0.0.1`.
 
+The WeCom message ends with a `curl` command the on-call person runs in their own
+terminal, so the overlay sets `PI_OPS_INCIDENT_DETAILS_BASE_URL` to the host address
+`http://127.0.0.1:18080`, not a container name. The center refuses to start with
+`PI_OPS_NOTIFICATION_WEBHOOK_KIND=wecom` when that variable is missing.
+
 The overlay defaults to the locally verified `cpa/gpt-5.6-sol`; override
 `PI_OPS_JDK17_MODEL` only with a model registered in that model configuration.
 Runtime is explicitly REAL-required: missing credentials, model failure, invalid

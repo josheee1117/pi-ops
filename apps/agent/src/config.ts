@@ -79,10 +79,14 @@ export interface AgentConfig {
 
 function parseDetailsBaseUrl(value: string): string {
   const url = new URL(value);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || value.length > 500) {
+  const normalized = url.toString();
+  // `https://host/?` keeps an empty query through serialization and would corrupt the
+  // generated detail path, so reject by the serialized form instead of url.search/hash.
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+    || /[?#]/.test(normalized) || value.length > 500) {
     throw new Error('PI_OPS_INCIDENT_DETAILS_BASE_URL must be an HTTP(S) base URL without credentials, query or fragment, at most 500 characters');
   }
-  return url.toString().replace(/\/$/, '');
+  return normalized.replace(/\/$/, '');
 }
 
 function requireEnv(key: string): string {
@@ -177,6 +181,12 @@ export function loadConfig(): AgentConfig {
   if (notificationWebhookKind !== 'generic' && notificationWebhookKind !== 'wecom') {
     throw new Error('PI_OPS_NOTIFICATION_WEBHOOK_KIND must be generic or wecom');
   }
+  const incidentDetailsBaseUrl = process.env['PI_OPS_INCIDENT_DETAILS_BASE_URL']
+    ? parseDetailsBaseUrl(process.env['PI_OPS_INCIDENT_DETAILS_BASE_URL'])
+    : undefined;
+  if (notificationWebhookKind === 'wecom' && process.env['PI_OPS_NOTIFICATION_WEBHOOK_URL'] && !incidentDetailsBaseUrl) {
+    throw new Error('PI_OPS_INCIDENT_DETAILS_BASE_URL is required when PI_OPS_NOTIFICATION_WEBHOOK_KIND is wecom: set the base address the on-call person can open from their own terminal');
+  }
   const ingestToken = requireEnv('PI_OPS_INGEST_TOKEN');
   const operatorToken = requireEnv('PI_OPS_OPERATOR_TOKEN');
   const externalRuntime = resolveExternalRuntimeSettings();
@@ -200,7 +210,7 @@ export function loadConfig(): AgentConfig {
       max: 30 * 24 * 60 * 60 * 1000,
     }),
     nodeAgents: parseNodeAgents(),
-    ...(process.env['PI_OPS_INCIDENT_DETAILS_BASE_URL'] ? { incidentDetailsBaseUrl: parseDetailsBaseUrl(process.env['PI_OPS_INCIDENT_DETAILS_BASE_URL']) } : {}),
+    ...(incidentDetailsBaseUrl ? { incidentDetailsBaseUrl } : {}),
     ...(process.env['PI_OPS_NOTIFICATION_POLICY_PATH'] ? { notificationPolicyPath: process.env['PI_OPS_NOTIFICATION_POLICY_PATH'] } : {}),
     evidenceTimeoutMs: integerEnv('PI_OPS_EVIDENCE_TIMEOUT_MS', 5000, {
       max: 10 * 60 * 1000,

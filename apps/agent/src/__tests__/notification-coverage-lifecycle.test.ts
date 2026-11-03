@@ -55,7 +55,7 @@ function harness(path = ':memory:', selected = policy) {
 }
 async function markdown(payload: Parameters<ReturnType<typeof createWeComNotifier>['send']>[0]) {
   let content = '';
-  await createWeComNotifier({ webhookUrl: 'http://notifier.test', timeoutMs: 1000, maxResponseBytes: 8192,
+  await createWeComNotifier({ webhookUrl: 'http://notifier.test', detailsBaseUrl: 'https://ops.example', timeoutMs: 1000, maxResponseBytes: 8192,
     fetch: async (_url, init) => { content = JSON.parse(String(init?.body)).markdown.content; return new Response('{"errcode":0}'); },
   }).send(payload);
   return content;

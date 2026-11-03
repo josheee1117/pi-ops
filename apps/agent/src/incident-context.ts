@@ -1,4 +1,5 @@
 import type { EvidenceRecord, IncidentRow } from './store.js';
+import { redactSecretsInText } from './redaction.js';
 
 export interface IncidentContextIncident {
   id: string;
@@ -211,19 +212,21 @@ export function toRuntimeSafeEvidence(
   };
 }
 
-export function redactSecrets(value: unknown, key?: string): unknown {
-  if (key && (SECRET_KEY.test(key) || ENV_KEY.test(key))) return '[redacted]';
+export function redactSecrets<T>(value: T, key?: string): T {
+  if (key && (SECRET_KEY.test(key) || ENV_KEY.test(key))) return '[redacted]' as T;
   if (Array.isArray(value)) {
-    if (key === 'Env') return '[redacted]';
-    return value.map((entry) => redactSecrets(entry));
+    if (key === 'Env') return '[redacted]' as T;
+    return value.map((entry) => redactSecrets(entry)) as T;
   }
   if (value && typeof value === 'object') {
     const output: Record<string, unknown> = {};
     for (const [childKey, childValue] of Object.entries(value as Record<string, unknown>)) {
       output[childKey] = redactSecrets(childValue, childKey);
     }
-    return output;
+    return output as T;
   }
+  // Field names miss log lines, urls and model prose, so every string is scanned too.
+  if (typeof value === 'string') return redactSecretsInText(value) as T;
   return value;
 }
 

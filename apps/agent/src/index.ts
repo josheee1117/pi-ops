@@ -85,7 +85,7 @@ const notificationWorker = createNotificationJobWorker(
     ? config.notificationWebhookKind === 'wecom'
       ? createWeComNotifier({
         webhookUrl: config.notificationWebhookUrl,
-        detailsBaseUrl: config.incidentDetailsBaseUrl ?? `http://localhost:${config.port}`,
+        detailsBaseUrl: config.incidentDetailsBaseUrl!,
         timeoutMs: config.notificationTimeoutMs ?? 3000,
         maxResponseBytes: config.notificationMaxResponseBytes ?? 8192,
       })

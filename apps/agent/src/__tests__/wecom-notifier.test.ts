@@ -57,7 +57,7 @@ describe('WeCom notifier', () => {
       new Response(JSON.stringify({ errcode: 0 }), { status: 400 }),
       new Response('not-json', { status: 200 }),
     ]) {
-      const notifier = createWeComNotifier({ webhookUrl: URL, timeoutMs: 100, maxResponseBytes: 128, fetch: async () => response });
+      const notifier = createWeComNotifier({ webhookUrl: URL, detailsBaseUrl: 'https://ops.example', timeoutMs: 100, maxResponseBytes: 128, fetch: async () => response });
       await assert.rejects(() => notifier.send(payload), (error: unknown) => {
         assert.ok(error instanceof TerminalNotificationError);
         assert.doesNotMatch(error.message, /secret-key/);
@@ -69,7 +69,7 @@ describe('WeCom notifier', () => {
   it('retries 503 non-JSON and 429 gateway responses', async () => {
     for (const status of [503, 429]) {
       const notifier = createWeComNotifier({
-        webhookUrl: URL, timeoutMs: 100, maxResponseBytes: 128,
+        webhookUrl: URL, detailsBaseUrl: 'https://ops.example', timeoutMs: 100, maxResponseBytes: 128,
         fetch: async () => new Response('<html>gateway error</html>', { status }),
       });
       await assert.rejects(() => notifier.send(payload), (error: unknown) => {
@@ -94,12 +94,38 @@ describe('WeCom notifier', () => {
       }),
     ];
     for (const fakeFetch of fetches) {
-      const notifier = createWeComNotifier({ webhookUrl: URL, timeoutMs: 20, maxResponseBytes: 128, fetch: fakeFetch });
+      const notifier = createWeComNotifier({ webhookUrl: URL, detailsBaseUrl: 'https://ops.example', timeoutMs: 20, maxResponseBytes: 128, fetch: fakeFetch });
       await assert.rejects(() => notifier.send(payload), (error: unknown) => {
         assert.ok(error instanceof RetryableNotificationError);
         assert.doesNotMatch(error.message, /secret-key/);
         return true;
       });
     }
+  });
+
+  it('ends with a curl command that reads the token from the environment', async () => {
+    const render = async (incidentId: string) => {
+      let content = '';
+      await createWeComNotifier({
+        webhookUrl: URL, detailsBaseUrl: 'http://127.0.0.1:18080', timeoutMs: 100, maxResponseBytes: 128,
+        fetch: async (_url, init) => {
+          content = JSON.parse(String(init?.body)).markdown.content;
+          return success();
+        },
+      }).send({ ...payload, incident: { ...payload.incident, id: incidentId } });
+      return content.split('\n');
+    };
+    const plain = await render('inc-1');
+    assert.equal(plain.at(-2), '详情获取方式（本地终端运行，先设置 PI_OPS_OPERATOR_TOKEN，令牌从安全渠道获取）：');
+    assert.equal(plain.at(-1),
+      'curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" \'http://127.0.0.1:18080/v1/ops/incidents/inc-1/brief?format=markdown\'');
+    assert.doesNotMatch(plain.join('\n'), /secret-key|local-operator-token/);
+
+    const quoted = await render("inc-1'x");
+    const command = quoted.at(-1)!;
+    // Exactly one pair of single quotes: an id or address cannot end the quoted argument early.
+    assert.equal(command.match(/'/g)?.length, 2, command);
+    assert.equal(command,
+      'curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" \'http://127.0.0.1:18080/v1/ops/incidents/inc-1%27x/brief?format=markdown\'');
   });
 });

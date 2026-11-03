@@ -187,6 +187,17 @@ it('redacts assignment values for secret-shaped keys', () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+it('keeps eating source assignments to end of line so trailing code is not left behind', () => {
+  const root = tempRoot((directory) => writeFileSync(join(directory, 'Assign.java'), [
+    'class Assign {', '  void run() {', '    String password = abc, other;', '  }', '}',
+  ].join('\n')));
+  const data = snippet({ [SERVICE]: root }, 'at app.Assign.run(Assign.java:3)');
+  assert.ok(data);
+  assert.match(data.text, /password = \[redacted\]/);
+  assert.doesNotMatch(data.text, /other/);
+  rmSync(root, { recursive: true, force: true });
+});
+
 it('reports drifted when the method is not in the window or the line exceeds the file', () => {
   const body = ['package com.x;', 'class Drift {', ...Array.from({ length: 30 }, (_, index) => `    int f${index} = ${index};`), '}'];
   const root = tempRoot((directory) => writeFileSync(join(directory, 'Drift.java'), `${body.join('\n')}\n`));
@@ -250,7 +261,7 @@ it('keeps the snippet text in the model view and out of the detail markdown and 
     notificationId: 'n-1', type: 'INVESTIGATION_COMPLETED',
     incident: incidentFactsFromRow(created), evidenceIds: [evidence.id],
   });
-  const message = formatWeComMarkdown(payload);
+  const message = formatWeComMarkdown(payload, 'https://ops.example');
   assert.doesNotMatch(message, /Real DataAsset lab fault injection/);
 
   const config = makeAgentConfig();

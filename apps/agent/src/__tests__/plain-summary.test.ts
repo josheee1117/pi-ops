@@ -53,12 +53,16 @@ it('aligns severity with notification impact categories and accepts configured r
   assert.equal(ruleSummarySeverity('custom.unavailable', [], config).level, '严重');
 });
 
-it('sends only the human summary with incident identity and an authenticated detail address', async () => {
+it('sends only the human summary with incident identity and a runnable detail command', async () => {
   let content = '';
   await createWeComNotifier({ webhookUrl: 'https://capture.invalid', detailsBaseUrl: 'https://ops.example', timeoutMs: 100, maxResponseBytes: 128,
     fetch: async (_url, init) => { content = JSON.parse(String(init?.body)).markdown.content; return new Response('{"errcode":0}'); },
   }).send(payload);
-  for (const label of ['场景：', '发生了什么：', '严重程度：严重', '恢复建议：', '编号：inc-1', 'https://ops.example/v1/ops/incidents/inc-1/brief?format=markdown', 'Bearer']) assert.ok(content.includes(label), label);
+  for (const label of ['场景：', '发生了什么：', '严重程度：严重', '恢复建议：', '编号：inc-1',
+    '详情获取方式（本地终端运行，先设置 PI_OPS_OPERATOR_TOKEN，令牌从安全渠道获取）：',
+    'curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" \'https://ops.example/v1/ops/incidents/inc-1/brief?format=markdown\'']) {
+    assert.ok(content.includes(label), label);
+  }
   assert.doesNotMatch(content, /详细证据|详细候选|详细未知|详细命令|模型自评|ev-1/);
   assert.ok(Buffer.byteLength(content) <= 4000);
 });
