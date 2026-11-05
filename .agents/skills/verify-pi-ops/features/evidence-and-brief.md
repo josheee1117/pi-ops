@@ -4,19 +4,20 @@ Evidence is what the model and the on-call engineer are allowed to see. The cent
 
 ## Sub-features
 
-- `GET /v1/ops/incidents/:id/evidence?view=safe` (default) redacts secret-named fields and env arrays, trims logs to `MODEL_SAFE_MAX_LOG_LINES`, and bounds data size. Unlike the model context, it removes `source.snippet.data.text`.
+- `GET /v1/ops/incidents/:id/evidence?view=safe` (default) masks secret-named fields and env arrays, and scans every string, so a credential inside a log line, a probe URL or a report sentence is masked while the troubleshooting text around it stays. It trims logs to `MODEL_SAFE_MAX_LOG_LINES` and bounds data size. Unlike the model context, it removes `source.snippet.data.text`.
 - `GET /v1/ops/incidents/:id/evidence?view=raw` returns raw records for authorized debugging, except that source-snippet text remains hidden. Source-secret redaction also happens before storage, so raw cannot recover those values.
-- `GET /v1/ops/incidents/:id/brief`: JSON brief with incident facts, plain-language summary, reports, sessions, safe evidence and the notification decision. When merging uncertain repair actions into recovery suggestions, duplicate `修复：` prefixes are stripped to avoid stacking `修复尚未确定：修复：`.
-- `GET /v1/ops/incidents/:id/brief?format=markdown`: the same content as the on-call document, including the authenticated read path for full evidence.
+- `GET /v1/ops/incidents/:id/brief`: JSON brief with incident facts, plain-language summary, reports, sessions, safe evidence and the notification decision. The assembled object is redacted as a whole, so the JSON and the markdown both mask credentials found in logs, probe URLs and report prose. When merging uncertain repair actions into recovery suggestions, duplicate `修复：` prefixes are stripped to avoid stacking `修复尚未确定：修复：`.
+- `GET /v1/ops/incidents/:id/brief?format=markdown`: the same content as the on-call document. Its last line says the `view=raw` read path is intranet-only, because the public gateway does not forward that endpoint.
 
 ## How to get to it (user POV)
 
-The on-call engineer opens the brief, not the raw tables. During an incident the message itself carries the details command and says the token must come from a secure channel, so the brief is the user-facing document.
+The on-call engineer opens the brief, not the raw tables. The WeCom message ends with a complete `curl` that reads the brief and takes its token from `PI_OPS_OPERATOR_TOKEN`, so the token itself never travels in the message. That makes the brief the user-facing document.
 
 ## Driving it with drive.sh
 
 - `drive.sh evidence` captures `incident-brief.md`, `evidence-safe.json` and `evidence-raw.json` for the current run's Incident.
 - `drill.investigation` reports the evidence kinds the center collected; `drill.notice` reports the summary the brief produced.
+- The brief masks credentials that sit inside log lines, probe URLs and report sentences, so a probe URL carrying `token=` shows `[redacted]` while the host and path around it keep the troubleshooting value. The health drill's own evidence carries no credential, so a marker will not appear in a routine run. To check this rule, feed a log line or report that contains one; running the two redaction test files is the smaller substitute (`redaction.test.ts` and `secret-redaction.test.ts` under `apps/agent/src/__tests__/`), and neither replaces a live read of the brief.
 
 Passing end state: for a health failure, safe and raw evidence both list `http.probe`, `docker.inspect` and `docker.logs`; `http.probe` shows `healthy=false` with the 503; the brief markdown opens with the incident id and carries a non-empty what-happened sentence and recovery steps.
 

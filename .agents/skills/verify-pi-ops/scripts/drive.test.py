@@ -45,6 +45,24 @@ class NotificationChecks(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(json.loads(result.stdout)['ok'], expected == 0)
 
+    def test_message_must_end_with_runnable_curl(self):
+        code = block('message_out=$(MESSAGE="$message" BASE="$PI_OPS" INCIDENT="$incident_id" OPERATOR="$OPERATOR" python3 - <<\'PY\'\n')
+        base, incident, token = 'http://127.0.0.1:18080', 'inc-1', 'local-operator-token'
+        tail = f'curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" \'{base}/v1/ops/incidents/{incident}/brief?format=markdown\''
+        cases = [
+            (f'### open\n编号：{incident}\n{tail}', 0),          # the shipped shape
+            (f'### open\n编号：{incident}\n详情：GET {base}/x', 1),  # old GET-only line
+            (f'### open\n{tail}\nrestored', 1),                # command not last
+            (f'### open\n{tail.replace("$PI_OPS_OPERATOR_TOKEN", token)}', 1),  # token inlined
+            ('', 1),                                           # renderer produced nothing
+        ]
+        for body, expected in cases:
+            result = subprocess.run(['python3', '-c', code], capture_output=True, text=True,
+                env={**os.environ, 'MESSAGE': body, 'BASE': base, 'INCIDENT': incident, 'OPERATOR': token})
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['ok'], expected == 0, body)
+        self.assertIn('(( message_rc == 0 )) || die drill', DRIVER)
+
 
 if __name__ == '__main__':
     unittest.main()

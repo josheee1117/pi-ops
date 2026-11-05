@@ -10,6 +10,7 @@ The center decides whether and when to notify, builds a plain-language summary, 
 - Decision record: `notificationDecision` on the Incident says which rule fired (`action`, `reason`, `facts`, `valueKeys`), so a missing message can be explained rather than guessed.
 - Delivery bookkeeping: the operator API's `notifications[]` exposes `id`, `type`, `status`, `notificationId` and `createdAt`; `attempts`, `last_error` and `delivered_at` live in the `notification_jobs` table (the real drill exports those columns as `notification-jobs.json`). A 429/5xx is retryable, a 4xx is terminal.
 - Idempotency: the HTTP call carries `Idempotency-Key` equal to `notificationId`; the sink records both.
+- Message shape (WeCom kind only): the body ends with a complete `curl` the on-call person runs in their own terminal, reading the brief and taking its token from `$PI_OPS_OPERATOR_TOKEN`. The address comes from `PI_OPS_INCIDENT_DETAILS_BASE_URL`, which must be reachable from the reader's terminal, not from the container. A `wecom` kind without a configured webhook URL may omit it; with a webhook URL set and the base URL missing, `loadConfig` refuses to start.
 
 ## How to get to it (user POV)
 
@@ -21,11 +22,29 @@ curl -fsS http://127.0.0.1:18099/notifications                                  
 curl -fsS -H 'Authorization: Bearer local-operator-token' 'http://127.0.0.1:18080/v1/ops/incidents/<id>/brief?format=markdown'
 ```
 
+The sink drops the body, so the brief is the content check. To see the message the on-call person would actually read, render the stored job payload with the shipped renderer. This is the only way to see the notification's own wording, including its last two lines:
+
+```bash
+docker compose -f deploy/local/docker-compose.yml --env-file deploy/local/compose.env exec -T pi-ops \
+  node --input-type=module -e '
+  const { createRequire } = await import("node:module");
+  const require = createRequire("/app/apps/agent/");
+  const Database = require("better-sqlite3");
+  const db = new Database("/data/pi-ops/pi-ops.sqlite", { readonly: true });
+  const job = db.prepare("select payload_json from notification_jobs where type = ? order by created_at desc limit 1").get("INCIDENT_OPEN");
+  const { formatWeComMarkdown } = await import("/app/apps/agent/dist/notifier.js");
+  process.stdout.write(formatWeComMarkdown(JSON.parse(job.payload_json), "http://127.0.0.1:18080"));
+  '
+```
+
+That command reads the stored job and calls the renderer directly, so it works on the default stack even though that stack uses the generic webhook kind and its sink gets a different body. It checks the wording this renderer would produce, not what the sink actually received.
+
 ## Driving it with drive.sh
 
 - `drill.openNotification` waits for the first job to become `DELIVERED` before restoring health. `drill.notifications` then requires `INCIDENT_OPEN` and `INCIDENT_RECOVERED` in status `DELIVERED`. It reports `INVESTIGATION_COMPLETED` separately as `diagnosisUpdate`; for the default FAKE report, manually require its absence.
 - `drill.sink` requires one sink item per job and `idempotencyKey == notificationId`.
-- `drill.notice` reads the on-call brief and prints the summary (`scene`, `whatHappened`, `severity`, `recovery`). That summary is the same `plainSummary` the WeCom markdown body is built from, so it is the content check available in this stack.
+- `drill.notice` reads the on-call brief and prints the summary (`scene`, `whatHappened`, `severity`, `recovery`). That summary is the same `plainSummary` the WeCom markdown body is built from, so it checks the wording, not the message layout.
+- `drill.message` renders the stored `INCIDENT_OPEN` job with the shipped `formatWeComMarkdown` and requires the body to end with the runnable `curl` for this incident, taken from `PI_OPS_INCIDENT_DETAILS_BASE_URL`, with the token referenced as `$PI_OPS_OPERATOR_TOKEN`. It also fails if the operator token value appears in the body. This is the only check of the message body, since the sink drops it.
 - `incident-detail.json` and `notifications-sink.json` keep the raw records for later review.
 
 Passing end state: an open message and a recovery message, both `DELIVERED`, both present at the sink with matching idempotency keys, and the brief carrying a non-empty what-happened sentence. On this branch's quick-recover drill, `INVESTIGATION_COMPLETED` is normally absent because the FAKE report adds no repair action and no new impact fact.

@@ -454,7 +454,7 @@ cmd_drill() {
     emit drill.plan step=4 action="poll incident detail until one investigation session is COMPLETED"
     emit drill.plan step=5 action="POST $DRILL/ok and wait for state RECOVERED"
     emit drill.plan step=6 action="check INCIDENT_OPEN and INCIDENT_RECOVERED jobs DELIVERED and present in the sink; INVESTIGATION_COMPLETED is conditional (ADR-0030)"
-    emit drill.plan step=7 action="read the incident brief summary as the message content"
+    emit drill.plan step=7 action="read the incident brief summary, then render the stored job to check the message body ends with a runnable curl"
     return 0
   fi
 
@@ -635,6 +635,42 @@ PY
   local notice_rc=$?
   emit_raw "$notice_out"
   (( notice_rc == 0 )) || die drill "brief has no what-happened summary" "read $RUN_DIR/incident-detail.json ; compose logs pi-ops"
+
+  # The sink drops the body, so render the stored job with the shipped renderer to see
+  # what the on-call person reads, including the closing command.
+  local message message_out
+  message=$(compose exec -T pi-ops node --input-type=module -e '
+  const { createRequire } = await import("node:module");
+  const require = createRequire("/app/apps/agent/");
+  const Database = require("better-sqlite3");
+  const db = new Database("/data/pi-ops/pi-ops.sqlite", { readonly: true });
+  const job = db.prepare("select payload_json from notification_jobs where type = ? order by created_at desc limit 1").get("INCIDENT_OPEN");
+  const { formatWeComMarkdown } = await import("/app/apps/agent/dist/notifier.js");
+  process.stdout.write(formatWeComMarkdown(JSON.parse(job.payload_json), process.argv[1]));
+  ' "$PI_OPS" 2>/dev/null) || message=""
+  message_out=$(MESSAGE="$message" BASE="$PI_OPS" INCIDENT="$incident_id" OPERATOR="$OPERATOR" python3 - <<'PY'
+import json, os
+body = os.environ["MESSAGE"]
+base, incident = os.environ["BASE"].rstrip("/"), os.environ["INCIDENT"]
+lines = body.splitlines()
+expected = (f'curl -fsS -H "Authorization: Bearer $PI_OPS_OPERATOR_TOKEN" '
+            f"'{base}/v1/ops/incidents/{incident}/brief?format=markdown'")
+tail = lines[-1] if lines else ""
+# The token must travel by variable, never as its own value.
+leaks_token = bool(os.environ.get("OPERATOR")) and os.environ["OPERATOR"] in body
+ok = bool(body) and tail == expected and not leaks_token
+print(json.dumps({"step": "drill.message", "ok": ok, "tail": tail,
+  "expectedTail": expected, "leaksOperatorToken": leaks_token,
+  "lastLines": lines[-2:],
+  "note": "rendered from the stored job with the shipped formatWeComMarkdown; the sink itself stores metadata only"},
+  ensure_ascii=False))
+raise SystemExit(0 if ok else 1)
+PY
+)
+  local message_rc=$?
+  emit_raw "$message_out"
+  (( message_rc == 0 )) || die drill "notification body does not end with a runnable curl for this incident" \
+    "read features/oncall-notification.md; the renderer or PI_OPS_INCIDENT_DETAILS_BASE_URL changed"
 
   local sink sink_out
   sink=$(curl -fsS --max-time 5 "$SINK/notifications")
