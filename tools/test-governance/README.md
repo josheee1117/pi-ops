@@ -103,7 +103,7 @@ pnpm test:gate -- --max-gate 4 --allow-live-provider
 
 ## Current machine gaps
 
-As of this revision the planner honestly reports three A-level floor gaps (see `docs/testing/test-gap-report.md`): Node Agent transport ownership, stale Runtime recovery, and cross-process model-safe projection. They stay red until real evidence is added.
+As of this revision the planner honestly reports three A-level floor gaps (run `node tools/test-governance/src/cli.mjs gaps`): Node Agent transport ownership, stale Runtime recovery, and cross-process model-safe projection. They stay red until real evidence is added.
 
 ## Configuration
 

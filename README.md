@@ -32,9 +32,7 @@ Pi-Ops is not designed as an LLM that continuously reads every log line. Determi
 │   └── protocol/               # canonical OpsEvent / Evidence / API contracts
 ├── test/
 │   └── integration/            # cross-process and E2E scenarios
-├── docs/
-│   ├── adr/                    # accepted architecture decisions
-│   └── plans/                  # executable milestone plans
+├── AGENTS.md                   # agent entry: commands, boundaries, verification
 ├── package.json
 ├── pnpm-workspace.yaml
 └── tsconfig.base.json
@@ -85,43 +83,6 @@ not allowed:
 
 Future controlled remediation requires a separate ADR and policy/approval/audit design.
 
-## Development plan
-
-Start here:
-
-```text
-docs/adr/ADR-0001-dual-source-node-agent-architecture.md
-docs/plans/PLAN-0001-dual-source-v0.1-implementation.md
-```
-
-The implementation plan intentionally starts with deterministic engineering and delays Pi SDK integration:
-
-```text
-Protocol
-  ↓
-Event ingress + SQLite
-  ↓
-Incident / dedupe
-  ↓
-Node Agent typed evidence
-  ↓
-Docker + Host + Health events
-  ↓
-Evidence orchestration
-  ↓
-DataAsset transport
-  ↓
-FakeReasoner
-  ↓
-Pi SDK
-  ↓
-Notification
-  ↓
-Two-node E2E drills
-```
-
-AI Coding Agents must execute **one milestone at a time**, run tests/typecheck, commit the milestone, and report results before continuing.
-
 ## Runtime / infrastructure boundary
 
 This repository contains application source code and application-level Docker artifacts.
@@ -147,18 +108,16 @@ A runtime or model outage fails only the investigation. Event ingest, Incident a
 Set `PI_OPS_NOTIFICATION_WEBHOOK_KIND=wecom` and `PI_OPS_NOTIFICATION_WEBHOOK_URL` to the enterprise WeCom group robot webhook; the default `generic` kind keeps the existing JSON webhook behavior.
 Keep the webhook URL (including its key) only in the server `.env`, never in Git or logs.
 
-## Bootstrap
-
-The repository intentionally contains only workspace scaffolding before Milestone 1. Protocol schemas and service implementations are left to the development plan rather than being pre-generated in bootstrap.
+## Setup
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
 ```
 
-See `CONTRIBUTING.md` for the milestone workflow and `SECURITY.md` for the security boundary.
+[`AGENTS.md`](AGENTS.md) has the commands, the code-as-source-of-truth boundary, and the verification entry point. See `CONTRIBUTING.md` for the contribution rules and `SECURITY.md` for the security boundary.
 
 ## Verifying a change
 
-`.agents/skills/verify-pi-ops/` drives the local stack and proves the fault → Incident → diagnosis → notification chain, leaving evidence outside the repo. Claude Code reads the same skill through `.claude/skills/verify-pi-ops`. Start with its `SKILL.md`; the per-feature journeys and their known limits are in `features/`.
+`.agents/skills/verify-pi-ops/SKILL.md` drives the local stack and proves the fault → Incident → diagnosis → notification chain, leaving evidence outside the repo. Claude Code reads the same skill through `.claude/skills/verify-pi-ops`. The per-feature journeys and their known limits are in its `features/`.

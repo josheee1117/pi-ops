@@ -40,4 +40,4 @@ CPU检测只看实际user+system≥threshold，不依赖控制开关；间隔10�
 
 真实cgroup模式：memory=192MiB、swap同额、Xmx256MiB、sender=false，实际触碰页面分配由容器RSS限额先约束。必须取得Docker raw oom、inspect OOMKilled、ExitCode和限额；137单独不证明OOM。kill后无自定义JFR/健康保证。用/exit-nonzero对照。
 
-默认Compose旧overlay仍使用阈值0.01，未传身份/发送器开关。新的opt-in `docker-compose.fault-drills.yml`与`fault-drills.py`负责明确参数、loopback端口、中性runid身份、串行真实矩阵。停止观察器后才能替换demo；结束停观察器/负载并恢复健康。证据保留，不删除旧目录。全链路结果见`docs/local-fault-drills.md`。
+默认Compose旧overlay仍使用阈值0.01，未传身份/发送器开关。新的opt-in `docker-compose.fault-drills.yml`与`fault-drills.py`负责明确参数、loopback端口、中性runid身份、串行真实矩阵。停止观察器后才能替换demo；结束停观察器/负载并恢复健康。证据保留，不删除旧目录。全链路结果见`.agents/skills/verify-pi-ops/SKILL.md`。
